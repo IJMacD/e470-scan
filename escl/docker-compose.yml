@@ -3,7 +3,12 @@ services:
     build:
       context: ..
       dockerfile: escl/Dockerfile
+    init: true
+    stop_signal: SIGTERM
+    stop_grace_period: 5s
     ports:
       - "8080:8080"
     environment:
       PRINTER_HOST: ${PRINTER_HOST:?Set PRINTER_HOST to your scanner IP}
+    stdin_open: true
+    tty: true

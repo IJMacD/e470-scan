@@ -2,11 +2,20 @@
 
 #include "chmp.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+
+static volatile sig_atomic_t g_stop;
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    g_stop = 1;
+}
 
 int main(int argc, char **argv)
 {
@@ -43,6 +52,17 @@ int main(int argc, char **argv)
         fprintf(stderr, "ERROR: set --host or PRINTER_HOST\n");
         return 2;
     }
+
+    /* As PID 1 (Docker), default SIGINT/SIGTERM are ignored — install handlers. */
+    {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = on_signal;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGINT, &sa, NULL);
+        sigaction(SIGTERM, &sa, NULL);
+    }
+    setvbuf(stdout, NULL, _IOLBF, 0);
 
     escl_set_verbose(verbose);
     escl_set_printer_host(host);
@@ -87,7 +107,8 @@ int main(int argc, char **argv)
     printf("  curl -s http://[::1]:%u/eSCL/ScannerCapabilities\n", port);
     if (verbose)
         printf("verbose request logging enabled\n");
-    while (1)
-        sleep(3600);
+    while (!g_stop)
+        sleep(1);
+    printf("shutting down\n");
     return 0;
 }

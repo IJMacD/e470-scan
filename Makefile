@@ -5,6 +5,8 @@ BUILD   ?= build
 
 CC      ?= cc
 CFLAGS  ?= -O2 -g -Wall -Wextra -std=c11
+# glibc hides strdup/usleep/sigaction/strncasecmp under -std=c11 without this.
+CFLAGS  += -D_DEFAULT_SOURCE
 CFLAGS  += -Ilibchmp/include -Ilibchmp/src
 
 CURL_CFLAGS := $(shell pkg-config --cflags libcurl 2>/dev/null)
