@@ -1,0 +1,9 @@
+services:
+  escl:
+    build:
+      context: ..
+      dockerfile: escl/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      PRINTER_HOST: ${PRINTER_HOST:?Set PRINTER_HOST to your scanner IP}

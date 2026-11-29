@@ -1,0 +1,11 @@
+/build/
+*.o
+*.a
+*.dylib
+*.so
+*.dSYM/
+sane/chmp.conf
+sane/dll.conf
+sane/backends/
+scan_*.jpg
+preview_*.jpg

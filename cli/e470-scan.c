@@ -1,0 +1,229 @@
+#include "chmp.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+
+static void usage(const char *argv0)
+{
+    fprintf(stderr,
+            "Usage: %s [options]\n"
+            "  --host HOST       scanner IP (required)\n"
+            "  --out PATH        output JPEG path or directory\n"
+            "  --dpi 75|150|300|600  (default 300)\n"
+            "  --gray            grayscale\n"
+            "  --paper a4|auto   preset (default a4)\n"
+            "  --mm WxH          size in mm, e.g. 210x297\n"
+            "  --px WxH          size in pixels at --dpi\n"
+            "  --x MM --y MM     offsets in mm\n"
+            "  --x-px N --y-px N offsets in pixels\n"
+            "  --timeout SEC     (default 30)\n"
+            "  -v, --verbose\n"
+            "  -h, --help\n",
+            argv0);
+}
+
+static int parse_wxh(const char *s, double *w, double *h)
+{
+    char *end = NULL;
+    *w = strtod(s, &end);
+    if (!end || (*end != 'x' && *end != 'X' && *end != ',' && *end != (char)0xC3))
+        return -1;
+    /* handle ASCII x/, or skip UTF-8 × (C3 97) */
+    if ((unsigned char)end[0] == 0xC3 && (unsigned char)end[1] == 0x97)
+        end += 2;
+    else
+        end += 1;
+    *h = strtod(end, &end);
+    if (*w <= 0 || *h <= 0)
+        return -1;
+    return 0;
+}
+
+static void default_out_path(const char *out_arg, char *buf, size_t buflen)
+{
+    time_t now = time(NULL);
+    struct tm tm;
+    char stamp[32];
+    localtime_r(&now, &tm);
+    strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tm);
+
+    if (!out_arg || !out_arg[0]) {
+        snprintf(buf, buflen, "scan_%s.jpg", stamp);
+        return;
+    }
+    {
+        size_t n = strlen(out_arg);
+        const char *dot = strrchr(out_arg, '.');
+        if (dot && (strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0)) {
+            size_t stem = (size_t)(dot - out_arg);
+            snprintf(buf, buflen, "%.*s_%s%s", (int)stem, out_arg, stamp, dot);
+        } else if (n > 0 && out_arg[n - 1] == '/') {
+            snprintf(buf, buflen, "%sscan_%s.jpg", out_arg, stamp);
+        } else {
+            snprintf(buf, buflen, "%s/scan_%s.jpg", out_arg, stamp);
+        }
+    }
+}
+
+int main(int argc, char **argv)
+{
+    const char *host = NULL;
+    const char *out_arg = NULL;
+    const char *paper = "a4";
+    const char *mm = NULL;
+    const char *px = NULL;
+    int dpi = 300;
+    int gray = 0;
+    int verbose = 0;
+    double timeout = 30.0;
+    double x_mm = 0, y_mm = 0;
+    int have_x_mm = 0, have_y_mm = 0;
+    int x_px = 0, y_px = 0;
+    int have_x_px = 0, have_y_px = 0;
+    int i;
+    chmp_region region;
+    chmp_client *c = NULL;
+    uint8_t *jpeg = NULL;
+    size_t jpeg_len = 0;
+    chmp_status st;
+    char outpath[1024];
+    FILE *fp;
+
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
+            usage(argv[0]);
+            return 0;
+        } else if (!strcmp(argv[i], "-v") || !strcmp(argv[i], "--verbose")) {
+            verbose = 1;
+        } else if (!strcmp(argv[i], "--gray")) {
+            gray = 1;
+        } else if (!strcmp(argv[i], "--host") && i + 1 < argc) {
+            host = argv[++i];
+        } else if (!strcmp(argv[i], "--out") && i + 1 < argc) {
+            out_arg = argv[++i];
+        } else if (!strcmp(argv[i], "--dpi") && i + 1 < argc) {
+            dpi = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--paper") && i + 1 < argc) {
+            paper = argv[++i];
+        } else if (!strcmp(argv[i], "--mm") && i + 1 < argc) {
+            mm = argv[++i];
+        } else if (!strcmp(argv[i], "--px") && i + 1 < argc) {
+            px = argv[++i];
+        } else if (!strcmp(argv[i], "--x") && i + 1 < argc) {
+            x_mm = atof(argv[++i]);
+            have_x_mm = 1;
+        } else if (!strcmp(argv[i], "--y") && i + 1 < argc) {
+            y_mm = atof(argv[++i]);
+            have_y_mm = 1;
+        } else if (!strcmp(argv[i], "--x-px") && i + 1 < argc) {
+            x_px = atoi(argv[++i]);
+            have_x_px = 1;
+        } else if (!strcmp(argv[i], "--y-px") && i + 1 < argc) {
+            y_px = atoi(argv[++i]);
+            have_y_px = 1;
+        } else if (!strcmp(argv[i], "--timeout") && i + 1 < argc) {
+            timeout = atof(argv[++i]);
+        } else {
+            fprintf(stderr, "Unknown option: %s\n", argv[i]);
+            usage(argv[0]);
+            return 2;
+        }
+    }
+
+    if (!host || !host[0]) {
+        fprintf(stderr, "ERROR: --host is required\n");
+        usage(argv[0]);
+        return 2;
+    }
+
+    if (mm && px) {
+        fprintf(stderr, "use only one of --mm or --px\n");
+        return 2;
+    }
+    if (have_x_mm && have_x_px) {
+        fprintf(stderr, "use only one of --x and --x-px\n");
+        return 2;
+    }
+    if (have_y_mm && have_y_px) {
+        fprintf(stderr, "use only one of --y and --y-px\n");
+        return 2;
+    }
+
+    memset(&region, 0, sizeof(region));
+    if (mm) {
+        double w, h;
+        if (parse_wxh(mm, &w, &h) != 0) {
+            fprintf(stderr, "invalid --mm\n");
+            return 2;
+        }
+        chmp_region_from_mm(&region, dpi, w, h,
+                            have_x_mm ? x_mm : 0.0,
+                            have_y_mm ? y_mm : 0.0);
+        if (have_x_px)
+            region.x = x_px;
+        if (have_y_px)
+            region.y = y_px;
+    } else if (px) {
+        double w, h;
+        if (parse_wxh(px, &w, &h) != 0) {
+            fprintf(stderr, "invalid --px\n");
+            return 2;
+        }
+        region.width = (int)(w + 0.5);
+        region.height = (int)(h + 0.5);
+        region.x = have_x_px ? x_px : (have_x_mm ? (int)(x_mm / 25.4 * dpi) : 0);
+        region.y = have_y_px ? y_px : (have_y_mm ? (int)(y_mm / 25.4 * dpi) : 0);
+    } else if (!strcmp(paper, "auto")) {
+        chmp_region_paper_auto(&region, dpi);
+    } else if (!strcmp(paper, "a4")) {
+        chmp_region_paper_a4(&region, dpi);
+        if (have_x_mm || have_y_mm || have_x_px || have_y_px) {
+            region.x = have_x_px ? x_px : (have_x_mm ? (int)(x_mm / 25.4 * dpi) : 0);
+            region.y = have_y_px ? y_px : (have_y_mm ? (int)(y_mm / 25.4 * dpi) : 0);
+        }
+    } else {
+        fprintf(stderr, "unknown --paper %s\n", paper);
+        return 2;
+    }
+
+    default_out_path(out_arg, outpath, sizeof(outpath));
+
+    printf("Connecting to %s…\n", host);
+    printf("Scanning %dx%d @ %d DPI%s…\n", region.width, region.height, dpi,
+           gray ? " gray" : "");
+
+    c = chmp_open(host, timeout);
+    if (!c) {
+        fprintf(stderr, "ERROR: chmp_open failed\n");
+        return 1;
+    }
+    chmp_set_verbose(c, verbose);
+
+    st = chmp_scan_jpeg(c, &region, dpi, gray, &jpeg, &jpeg_len);
+    if (st != CHMP_OK) {
+        fprintf(stderr, "ERROR: %s (%s)\n", chmp_strerror(st), chmp_last_error(c));
+        chmp_close(c);
+        return 1;
+    }
+    chmp_close(c);
+
+    fp = fopen(outpath, "wb");
+    if (!fp) {
+        perror(outpath);
+        free(jpeg);
+        return 1;
+    }
+    if (fwrite(jpeg, 1, jpeg_len, fp) != jpeg_len) {
+        perror("fwrite");
+        fclose(fp);
+        free(jpeg);
+        return 1;
+    }
+    fclose(fp);
+    free(jpeg);
+    printf("Saved %zu bytes → %s\n", jpeg_len, outpath);
+    return 0;
+}

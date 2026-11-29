@@ -1,0 +1,4 @@
+# Canon CHMP network scanner — one host per line (or host=IP)
+# Copy to /etc/sane.d/chmp.conf (or Homebrew equivalent) and set your scanner.
+#
+# host 192.0.2.10
