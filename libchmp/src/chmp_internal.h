@@ -10,6 +10,7 @@
 #include <string.h>
 
 #define CHMP_ENDPOINT "/canon/ij/command2/port3"
+#define CHMP_STATUS_ENDPOINT "/canon/ij/command2/port1"
 #define CHMP_VERSION_HDR "X-CHMP-Version: 1.0"
 
 struct chmp_buf {
@@ -29,6 +30,9 @@ struct chmp_client {
 
 void chmp_vlog(chmp_client *c, const char *fmt, ...);
 void chmp_set_error(chmp_client *c, const char *fmt, ...);
+
+/* path is an absolute URL path, e.g. CHMP_ENDPOINT. */
+chmp_client *chmp_open_path(const char *host, const char *path, double timeout_sec);
 
 int chmp_buf_init(struct chmp_buf *b);
 void chmp_buf_free(struct chmp_buf *b);
@@ -107,5 +111,9 @@ chmp_status chmp_xml_ok(chmp_client *c, const uint8_t *resp, size_t len,
                         const char *label);
 chmp_status chmp_parse_image_block(chmp_client *c, const uint8_t *resp, size_t len,
                                    int *end, const uint8_t **data, size_t *data_len);
+
+/* Fill the device or print fields of st from a GetStatus XML body. */
+void chmp_status_apply_device(const uint8_t *xml, size_t len, chmp_printer_status *st);
+void chmp_status_apply_print(const uint8_t *xml, size_t len, chmp_printer_status *st);
 
 #endif /* CHMP_INTERNAL_H */

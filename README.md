@@ -59,9 +59,14 @@ make escl     # ./build/e470-escl
 ./build/e470-scan --host 192.0.2.10
 ./build/e470-scan --host 192.0.2.10 --paper a4 --dpi 300 --out /tmp/scan.jpg
 ./build/e470-scan --host 192.0.2.10 --mm 210x297 --x 0 --y 0 -v
+./build/e470-scan --host 192.0.2.10 --status
 ```
 
 `192.0.2.10` is a documentation address — replace it with the scanner’s LAN IP.
+
+`--status` queries `/canon/ij/command2/port1` (GetStatus), prints the print
+state, the device response, and each interface (id, method, MAC), then exits.
+It does not start a scan. `-v` logs the reply sizes.
 
 Preview auto-crop remains on the Python reference:
 

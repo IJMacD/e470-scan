@@ -137,6 +137,38 @@ int main(void)
     expect(chmp_reply_checksum_ok(BUSY, sizeof BUSY) == -1,
            "short busy body is not checksummed");
 
+    {
+        static const char device_xml[] =
+            "<ivec:response>OK</ivec:response>"
+            "<ivec:interface_set id=\"wireless0\">"
+            "<vcn:item>infrastructure_mode</vcn:item>"
+            "<ivec:hwaddress><![CDATA[6C:3C:7C:9D:B7:F8]]></ivec:hwaddress>"
+            "</ivec:interface_set>"
+            "<ivec:interface_set id=\"wireless1\">"
+            "<vcn:item>access_point_mode</vcn:item>"
+            "<ivec:hwaddress><![CDATA[6E:3C:7C:9D:B7:F8]]></ivec:hwaddress>"
+            "</ivec:interface_set>";
+        static const char print_xml[] =
+            "<ivec:response>OK</ivec:response>"
+            "<ivec:status>idle</ivec:status>"
+            "<ivec:status_detail/>";
+        chmp_printer_status info;
+
+        memset(&info, 0, sizeof info);
+        chmp_status_apply_device((const uint8_t *)device_xml, strlen(device_xml), &info);
+        chmp_status_apply_print((const uint8_t *)print_xml, strlen(print_xml), &info);
+        expect(strcmp(info.device_response, "OK") == 0, "device response");
+        expect(strcmp(info.print_response, "OK") == 0, "print response");
+        expect(strcmp(info.print_state, "idle") == 0, "print state");
+        expect(info.n_ifaces == 2, "two interfaces");
+        expect(strcmp(info.ifaces[0].id, "wireless0") == 0, "iface 0 id");
+        expect(strcmp(info.ifaces[0].method, "infrastructure_mode") == 0, "iface 0 method");
+        expect(strcmp(info.ifaces[0].hwaddr, "6C:3C:7C:9D:B7:F8") == 0, "iface 0 mac");
+        expect(strcmp(info.ifaces[1].id, "wireless1") == 0, "iface 1 id");
+        expect(strcmp(info.ifaces[1].method, "access_point_mode") == 0, "iface 1 method");
+        expect(strcmp(info.ifaces[1].hwaddr, "6E:3C:7C:9D:B7:F8") == 0, "iface 1 mac");
+    }
+
     if (fails) {
         fprintf(stderr, "%d check(s) failed\n", fails);
         return 1;

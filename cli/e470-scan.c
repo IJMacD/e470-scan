@@ -21,6 +21,7 @@ static void usage(const char *argv0)
             "  --x MM --y MM     offsets in mm\n"
             "  --x-px N --y-px N offsets in pixels\n"
             "  --timeout SEC     (default 30)\n"
+            "  --status          print device and print status, then exit\n"
             "  -v, --verbose\n"
             "  -h, --help\n",
             argv0);
@@ -98,6 +99,7 @@ int main(int argc, char **argv)
     int dpi = 300;
     int gray = 0;
     int verbose = 0;
+    int status_only = 0;
     double timeout = 30.0;
     double x_mm = 0, y_mm = 0;
     int have_x_mm = 0, have_y_mm = 0;
@@ -148,6 +150,8 @@ int main(int argc, char **argv)
             have_y_px = 1;
         } else if (!strcmp(argv[i], "--timeout") && i + 1 < argc) {
             timeout = atof(argv[++i]);
+        } else if (!strcmp(argv[i], "--status")) {
+            status_only = 1;
         } else {
             fprintf(stderr, "Unknown option: %s\n", argv[i]);
             usage(argv[0]);
@@ -163,6 +167,31 @@ int main(int argc, char **argv)
     if (name && (!name[0] || strchr(name, '/') || strchr(name, '\\'))) {
         fprintf(stderr, "--name must be a filename prefix\n");
         return 2;
+    }
+
+    if (status_only) {
+        chmp_printer_status info;
+        char err[512];
+        int n;
+
+        st = chmp_query_printer_status(host, timeout, verbose, &info, err, sizeof(err));
+        if (st != CHMP_OK) {
+            fprintf(stderr, "ERROR: %s%s%s\n", chmp_strerror(st),
+                    err[0] ? ": " : "", err);
+            return 1;
+        }
+        printf("print: %s\n", info.print_state[0] ? info.print_state : "(none)");
+        if (info.print_response[0])
+            printf("print response: %s\n", info.print_response);
+        if (info.device_response[0])
+            printf("device: %s\n", info.device_response);
+        for (n = 0; n < info.n_ifaces; n++) {
+            printf("interface %s %s %s\n",
+                   info.ifaces[n].id,
+                   info.ifaces[n].method,
+                   info.ifaces[n].hwaddr);
+        }
+        return 0;
     }
 
     if (mm && px) {

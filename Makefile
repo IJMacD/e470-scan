@@ -35,7 +35,7 @@ else
   CFLAGS += -fPIC
 endif
 
-LIBCHMP_SRCS := libchmp/src/chmp_http.c libchmp/src/chmp_proto.c libchmp/src/chmp_scan.c libchmp/src/chmp_snmp.c
+LIBCHMP_SRCS := libchmp/src/chmp_http.c libchmp/src/chmp_proto.c libchmp/src/chmp_scan.c libchmp/src/chmp_snmp.c libchmp/src/chmp_status.c
 LIBCHMP_OBJS := $(patsubst libchmp/src/%.c,$(BUILD)/%.o,$(LIBCHMP_SRCS))
 
 .PHONY: all lib cli sane escl test clean install-cli

@@ -96,10 +96,15 @@ static size_t write_cb(char *ptr, size_t size, size_t nmemb, void *userdata)
 
 chmp_client *chmp_open(const char *host, double timeout_sec)
 {
+    return chmp_open_path(host, CHMP_ENDPOINT, timeout_sec);
+}
+
+chmp_client *chmp_open_path(const char *host, const char *path, double timeout_sec)
+{
     chmp_client *c;
     size_t url_len;
 
-    if (!host || !host[0])
+    if (!host || !host[0] || !path || path[0] != '/')
         return NULL;
 
     c = (chmp_client *)calloc(1, sizeof(*c));
@@ -112,14 +117,14 @@ chmp_client *chmp_open(const char *host, double timeout_sec)
         return NULL;
     }
 
-    url_len = strlen("http://") + strlen(host) + strlen(CHMP_ENDPOINT) + 1;
+    url_len = strlen("http://") + strlen(host) + strlen(path) + 1;
     c->base_url = (char *)malloc(url_len);
     if (!c->base_url) {
         free(c->host);
         free(c);
         return NULL;
     }
-    snprintf(c->base_url, url_len, "http://%s%s", host, CHMP_ENDPOINT);
+    snprintf(c->base_url, url_len, "http://%s%s", host, path);
 
     c->timeout_sec = timeout_sec > 0 ? timeout_sec : 30.0;
     {

@@ -51,6 +51,31 @@ chmp_status chmp_query_model(const char *host, char *buf, size_t buflen);
 /* SNMPv1 serial (Canon PSE / serial OID). buf is always NUL-terminated. */
 chmp_status chmp_query_serial(const char *host, char *buf, size_t buflen);
 
+#define CHMP_STATUS_IFACES 4
+
+/* One NIC from GetStatus servicetype="device". */
+typedef struct chmp_iface {
+    char id[32];
+    char method[64];
+    char hwaddr[32];
+} chmp_iface;
+
+/* Printer GetStatus on /canon/ij/command2/port1. Strings are NUL-terminated.
+ * print_state is <ivec:status> (often "idle"); empty if the reply omits it. */
+typedef struct chmp_printer_status {
+    char print_response[32];
+    char print_state[64];
+    char device_response[32];
+    chmp_iface ifaces[CHMP_STATUS_IFACES];
+    int n_ifaces;
+} chmp_printer_status;
+
+/* Query device and print status. Does not start a scan.
+ * On failure, err (if non-NULL) receives a message. */
+chmp_status chmp_query_printer_status(const char *host, double timeout_sec,
+                                      int verbose, chmp_printer_status *out,
+                                      char *err, size_t errlen);
+
 /* Run a JPEG scan. On success *out_jpeg is malloc'd; caller must free(). */
 chmp_status chmp_scan_jpeg(chmp_client *c,
                            const chmp_region *region,
