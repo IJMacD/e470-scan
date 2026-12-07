@@ -61,6 +61,46 @@ const uint8_t *chmp_cmd_finish(size_t *out_len);
 const uint8_t *chmp_cmd_abort_session(size_t *out_len);
 const uint8_t *chmp_cmd_scan_start(size_t *out_len);
 
+typedef enum chmp_word {
+    CHMP_WORD_OK = 0,    /* 0x0606 */
+    CHMP_WORD_BUSY,      /* 0x1414 — retry */
+    CHMP_WORD_NAK,       /* 0x1515 — version or framing rejected */
+    CHMP_WORD_SHORT,
+    CHMP_WORD_OTHER
+} chmp_word;
+
+typedef enum chmp_step {
+    CHMP_STEP_CONTINUE = 0, /* busy, or Status3 not ready yet */
+    CHMP_STEP_READY,        /* Status3 byte[8] == 0x03 */
+    CHMP_STEP_DATA,         /* ReadImage OK; parse the block */
+    CHMP_STEP_ABORT
+} chmp_step;
+
+chmp_word chmp_classify_reply(const uint8_t *resp, size_t len, uint16_t *code_out);
+void chmp_format_reply_error(char *err, size_t errlen, const char *label,
+                             chmp_word word, uint16_t code);
+chmp_step chmp_status3_step(const uint8_t *resp, size_t len,
+                            char *err, size_t errlen);
+chmp_step chmp_read_image_step(const uint8_t *resp, size_t len,
+                               char *err, size_t errlen);
+const char *chmp_progress_name(uint8_t progress);
+
+/* 1 if a 16- or 24-byte reply sums to 0x0c, 0 on mismatch, -1 otherwise. */
+int chmp_reply_checksum_ok(const uint8_t *resp, size_t len);
+/* Capability byte 18, or -1 if the body is shorter. */
+int chmp_capability_mark(const uint8_t *resp, size_t len);
+/* GetDimensions bytes 10–11, or -1 if the body is shorter. */
+int chmp_dimension_lines(const uint8_t *resp, size_t len);
+int chmp_abort_session_closed(const uint8_t *resp, size_t len);
+
+void chmp_log_reply_checksum(chmp_client *c, const uint8_t *resp, size_t len,
+                             const char *label);
+void chmp_log_capability(chmp_client *c, const uint8_t *resp, size_t len,
+                         const char *label);
+void chmp_log_dimensions(chmp_client *c, const uint8_t *resp, size_t len,
+                         int requested_height);
+void chmp_log_abort(chmp_client *c, const uint8_t *resp, size_t len);
+
 chmp_status chmp_require_ok(chmp_client *c, const uint8_t *resp, size_t len,
                             const char *label);
 chmp_status chmp_xml_ok(chmp_client *c, const uint8_t *resp, size_t len,

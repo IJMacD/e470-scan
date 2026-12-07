@@ -291,20 +291,196 @@ const uint8_t *chmp_cmd_start_session(uint16_t flags, size_t *out_len)
     return buf;
 }
 
+chmp_word chmp_classify_reply(const uint8_t *resp, size_t len, uint16_t *code_out)
+{
+    uint16_t code = 0;
+    chmp_word word;
+
+    if (!resp || len < 2) {
+        word = CHMP_WORD_SHORT;
+    } else {
+        code = (uint16_t)((resp[0] << 8) | resp[1]);
+        if (code == 0x0606)
+            word = CHMP_WORD_OK;
+        else if (code == 0x1414)
+            word = CHMP_WORD_BUSY;
+        else if (code == 0x1515)
+            word = CHMP_WORD_NAK;
+        else
+            word = CHMP_WORD_OTHER;
+    }
+    if (code_out)
+        *code_out = code;
+    return word;
+}
+
+void chmp_format_reply_error(char *err, size_t errlen, const char *label,
+                             chmp_word word, uint16_t code)
+{
+    if (!err || errlen == 0)
+        return;
+    if (!label)
+        label = "command";
+    switch (word) {
+    case CHMP_WORD_SHORT:
+        snprintf(err, errlen, "%s: short response", label);
+        break;
+    case CHMP_WORD_NAK:
+        snprintf(err, errlen,
+                 "%s rejected (0x1515): scanner does not implement this "
+                 "CHMP version or command framing",
+                 label);
+        break;
+    case CHMP_WORD_BUSY:
+        snprintf(err, errlen, "%s busy (0x1414)", label);
+        break;
+    default:
+        snprintf(err, errlen, "%s failed: code=0x%04x", label, code);
+        break;
+    }
+}
+
+chmp_step chmp_status3_step(const uint8_t *resp, size_t len,
+                            char *err, size_t errlen)
+{
+    uint16_t code = 0;
+    chmp_word word = chmp_classify_reply(resp, len, &code);
+
+    /* Busy stays inside the scan's existing deadline. 0x01 and any other
+     * progress byte also keep polling; only 0x03 is data-ready. */
+    if (word == CHMP_WORD_BUSY)
+        return CHMP_STEP_CONTINUE;
+    if (word != CHMP_WORD_OK) {
+        chmp_format_reply_error(err, errlen, "Status3", word, code);
+        return CHMP_STEP_ABORT;
+    }
+    if (resp && len > 8 && resp[8] == 0x03)
+        return CHMP_STEP_READY;
+    return CHMP_STEP_CONTINUE;
+}
+
+chmp_step chmp_read_image_step(const uint8_t *resp, size_t len,
+                               char *err, size_t errlen)
+{
+    uint16_t code = 0;
+    chmp_word word = chmp_classify_reply(resp, len, &code);
+
+    if (word == CHMP_WORD_BUSY)
+        return CHMP_STEP_CONTINUE;
+    if (word != CHMP_WORD_OK) {
+        chmp_format_reply_error(err, errlen, "ReadImage", word, code);
+        return CHMP_STEP_ABORT;
+    }
+    return CHMP_STEP_DATA;
+}
+
+const char *chmp_progress_name(uint8_t progress)
+{
+    switch (progress) {
+    case 0x00: return "idle";
+    case 0x01: return "preparing";
+    case 0x02: return "scanning";
+    case 0x03: return "ready";
+    default: return "in progress";
+    }
+}
+
+int chmp_reply_checksum_ok(const uint8_t *resp, size_t len)
+{
+    size_t i;
+    unsigned sum = 0;
+
+    if (!resp || (len != 16 && len != 24))
+        return -1;
+    for (i = 0; i < len; i++)
+        sum += resp[i];
+    return (sum & 0xFF) == 0x0c;
+}
+
+int chmp_capability_mark(const uint8_t *resp, size_t len)
+{
+    if (!resp || len <= 18)
+        return -1;
+    return resp[18];
+}
+
+int chmp_dimension_lines(const uint8_t *resp, size_t len)
+{
+    if (!resp || len < 12)
+        return -1;
+    return (resp[10] << 8) | resp[11];
+}
+
+int chmp_abort_session_closed(const uint8_t *resp, size_t len)
+{
+    return resp && len > 8 && resp[8] == 0x28;
+}
+
+void chmp_log_reply_checksum(chmp_client *c, const uint8_t *resp, size_t len,
+                             const char *label)
+{
+    size_t i;
+    unsigned sum = 0;
+
+    if (!c || !c->verbose || chmp_reply_checksum_ok(resp, len) != 0)
+        return;
+    for (i = 0; i < len; i++)
+        sum += resp[i];
+    chmp_vlog(c, "%s: checksum 0x%02x, expected 0x0c",
+              label ? label : "reply", sum & 0xFF);
+}
+
+void chmp_log_capability(chmp_client *c, const uint8_t *resp, size_t len,
+                         const char *label)
+{
+    int mark;
+
+    chmp_log_reply_checksum(c, resp, len, label);
+    if (!c || !c->verbose)
+        return;
+    mark = chmp_capability_mark(resp, len);
+    if (mark < 0)
+        chmp_vlog(c, "%s: short capability (%zu bytes)", label ? label : "Capability", len);
+    else
+        chmp_vlog(c, "%s: byte[18]=0x%02x", label ? label : "Capability", mark);
+}
+
+void chmp_log_dimensions(chmp_client *c, const uint8_t *resp, size_t len,
+                         int requested_height)
+{
+    int lines;
+
+    chmp_log_reply_checksum(c, resp, len, "GetDimensions");
+    if (!c || !c->verbose)
+        return;
+    lines = chmp_dimension_lines(resp, len);
+    if (lines < 0)
+        chmp_vlog(c, "GetDimensions: short reply (%zu bytes)", len);
+    else
+        chmp_vlog(c, "GetDimensions: lines=%d requested height=%d",
+                  lines, requested_height);
+}
+
+void chmp_log_abort(chmp_client *c, const uint8_t *resp, size_t len)
+{
+    chmp_log_reply_checksum(c, resp, len, "AbortSession");
+    if (!c || !c->verbose || !resp || len <= 8)
+        return;
+    chmp_vlog(c, "AbortSession byte[8]=0x%02x%s", resp[8],
+              chmp_abort_session_closed(resp, len) ? " (session closed)" : "");
+}
+
 chmp_status chmp_require_ok(chmp_client *c, const uint8_t *resp, size_t len,
                             const char *label)
 {
-    uint16_t code;
-    if (len < 2) {
-        chmp_set_error(c, "%s: short response", label);
-        return CHMP_ERR_PROTO;
-    }
-    code = (uint16_t)((resp[0] << 8) | resp[1]);
-    if (code != 0x0606) {
-        chmp_set_error(c, "%s failed: code=0x%04x", label, code);
-        return CHMP_ERR_PROTO;
-    }
-    return CHMP_OK;
+    uint16_t code = 0;
+    chmp_word word = chmp_classify_reply(resp, len, &code);
+
+    if (word == CHMP_WORD_OK)
+        return CHMP_OK;
+    if (c)
+        chmp_format_reply_error(c->errbuf, sizeof c->errbuf, label, word, code);
+    return CHMP_ERR_PROTO;
 }
 
 chmp_status chmp_xml_ok(chmp_client *c, const uint8_t *resp, size_t len,

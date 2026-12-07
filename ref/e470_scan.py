@@ -518,10 +518,67 @@ def status_code(resp: bytes) -> int | None:
     return struct.unpack(">H", resp[:2])[0]
 
 
+WORD_OK = 0x0606
+WORD_BUSY = 0x1414
+WORD_NAK = 0x1515
+NAK_REASON = (
+    "scanner does not implement this CHMP version or command framing"
+)
+
+
+def progress_name(progress: int) -> str:
+    return {
+        0x00: "idle",
+        0x01: "preparing",
+        0x02: "scanning",
+        0x03: "ready",
+    }.get(progress, "in progress")
+
+
+def short_checksum_ok(resp: bytes) -> bool | None:
+    """True/False for 16- and 24-byte replies; None when the check does not apply."""
+    if len(resp) not in (16, 24):
+        return None
+    return (sum(resp) & 0xFF) == 0x0C
+
+
+def log_checksum(resp: bytes, label: str) -> None:
+    if short_checksum_ok(resp) is False:
+        vlog(f"  {label}: checksum 0x{sum(resp) & 0xFF:02x}, expected 0x0c")
+
+
+def log_capability(resp: bytes, label: str) -> None:
+    log_checksum(resp, label)
+    if len(resp) > 18:
+        vlog(f"  {label}: byte[18]=0x{resp[18]:02x}")
+    else:
+        vlog(f"  {label}: short capability ({len(resp)} bytes)")
+
+
+def dimension_lines(resp: bytes) -> int | None:
+    if len(resp) < 12:
+        return None
+    return struct.unpack(">H", resp[10:12])[0]
+
+
+def scanparam_height(params: bytes) -> int | None:
+    off = 16 + 0x18
+    if len(params) < off + 4:
+        return None
+    return struct.unpack(">I", params[off : off + 4])[0]
+
+
 def require_ok(resp: bytes, label: str) -> None:
     code = status_code(resp)
-    if code != 0x0606:
-        raise RuntimeError(f"{label} failed: code={code!r} resp={resp.hex()}")
+    if code == WORD_OK:
+        return
+    if code is None:
+        raise RuntimeError(f"{label}: short response")
+    if code == WORD_NAK:
+        raise RuntimeError(f"{label} rejected (0x1515): {NAK_REASON}")
+    if code == WORD_BUSY:
+        raise RuntimeError(f"{label} busy (0x1414)")
+    raise RuntimeError(f"{label} failed: code={code!r} resp={resp.hex()}")
 
 
 def parse_image_block(resp: bytes) -> tuple[bool, bytes]:
@@ -563,11 +620,13 @@ def run_scan_job(
     image = bytearray()
     try:
         xml_ok(conn.exchange(xml_mode_shift(" "), "ModeShift blank"), "ModeShift blank")
-        conn.exchange(cmd_capability(), "Capability pre")
+        log_capability(conn.exchange(cmd_capability(), "Capability pre"), "Capability pre")
         xml_ok(conn.exchange(xml_start_job(), "StartJob"), "StartJob")
         xml_ok(conn.exchange(xml_mode_shift("00000001"), "ModeShift job"), "ModeShift job")
         require_ok(conn.exchange(cmd_start_session(session_flags), "StartSession"), "StartSession")
-        conn.exchange(cmd_capability(), "Capability session")
+        log_capability(
+            conn.exchange(cmd_capability(), "Capability session"), "Capability session"
+        )
 
         if send_ee20:
             ee20 = load_ee20_preview()
@@ -586,26 +645,51 @@ def run_scan_job(
         scan_started = time.time()
         while True:
             resp = conn.exchange(cmd_status3(), "Status3")
-            require_ok(resp, "Status3")
-            ready = resp[8] if len(resp) > 8 else None
-            vlog(f"  status byte[8]={ready!r}")
+            log_checksum(resp, "Status3")
+            code = status_code(resp)
             if not VERBOSE:
                 status(
                     f"{progress_label}… {format_duration(time.time() - scan_started)}",
                     newline=False,
                 )
+            if code == WORD_BUSY:
+                vlog("  Status3 busy")
+                if time.time() > deadline:
+                    raise TimeoutError("timed out waiting for scan data")
+                time.sleep(0.35)
+                continue
+            require_ok(resp, "Status3")
+            if len(resp) > 8:
+                ready = resp[8]
+                vlog(f"  status byte[8]=0x{ready:02x} ({progress_name(ready)})")
+            else:
+                ready = None
+                vlog(f"  status short ({len(resp)} bytes)")
             if ready == 0x03:
                 break
             if time.time() > deadline:
                 raise TimeoutError("timed out waiting for scan data")
             time.sleep(0.35)
 
-        conn.exchange(cmd_get_dimensions(), "GetDimensions")
+        dim = conn.exchange(cmd_get_dimensions(), "GetDimensions")
+        log_checksum(dim, "GetDimensions")
+        lines = dimension_lines(dim)
+        if lines is None:
+            vlog(f"  GetDimensions: short reply ({len(dim)} bytes)")
+        else:
+            vlog(
+                f"  GetDimensions: lines={lines} "
+                f"requested height={scanparam_height(params)}"
+            )
 
         empty_streak = 0
         recv_started = time.time()
         for i in range(5000):
             resp = conn.exchange(cmd_read_image(), f"ReadImage {i:03d}")
+            if status_code(resp) == WORD_BUSY:
+                vlog("  ReadImage busy")
+                time.sleep(0.05)
+                continue
             if (
                 not raw
                 and len(resp) >= 16
@@ -660,7 +744,11 @@ def run_scan_job(
         try:
             if not raw:
                 conn.exchange(cmd_finish(), "Finish")
-            conn.exchange(cmd_abort_session(), "AbortSession")
+            abort = conn.exchange(cmd_abort_session(), "AbortSession")
+            log_checksum(abort, "AbortSession")
+            if len(abort) > 8:
+                closed = " (session closed)" if abort[8] == 0x28 else ""
+                vlog(f"  AbortSession byte[8]=0x{abort[8]:02x}{closed}")
             conn.exchange(xml_end_job(), "EndJob")
         except Exception as exc:  # noqa: BLE001
             vlog(f"cleanup warning: {exc}")

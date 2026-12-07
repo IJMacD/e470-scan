@@ -72,6 +72,7 @@ chmp_status chmp_scan_jpeg(chmp_client *c,
     st = chmp_exchange(c, cmd, n, &resp, "Capability pre");
     if (st != CHMP_OK)
         goto done;
+    chmp_log_capability(c, resp.data, resp.len, "Capability pre");
 
     cmd = chmp_xml_start_job(&n);
     st = chmp_exchange(c, cmd, n, &resp, "StartJob");
@@ -101,6 +102,7 @@ chmp_status chmp_scan_jpeg(chmp_client *c,
     st = chmp_exchange(c, cmd, n, &resp, "Capability session");
     if (st != CHMP_OK)
         goto done;
+    chmp_log_capability(c, resp.data, resp.len, "Capability session");
 
     st = chmp_exchange(c, params, params_len, &resp, "ScanParam3");
     if (st != CHMP_OK)
@@ -129,17 +131,30 @@ chmp_status chmp_scan_jpeg(chmp_client *c,
 
     deadline = time(NULL) + 180;
     while (1) {
-        uint8_t ready;
+        char err[512];
+        chmp_word word;
+        chmp_step step;
+
         cmd = chmp_cmd_status3(&n);
         st = chmp_exchange(c, cmd, n, &resp, "Status3");
         if (st != CHMP_OK)
             goto done;
-        st = chmp_require_ok(c, resp.data, resp.len, "Status3");
-        if (st != CHMP_OK)
+
+        chmp_log_reply_checksum(c, resp.data, resp.len, "Status3");
+        word = chmp_classify_reply(resp.data, resp.len, NULL);
+        step = chmp_status3_step(resp.data, resp.len, err, sizeof err);
+        if (word == CHMP_WORD_BUSY)
+            chmp_vlog(c, "Status3 busy");
+        else if (word == CHMP_WORD_OK && resp.len > 8)
+            chmp_vlog(c, "status byte[8]=0x%02x (%s)", resp.data[8],
+                      chmp_progress_name(resp.data[8]));
+
+        if (step == CHMP_STEP_ABORT) {
+            chmp_set_error(c, "%s", err);
+            st = CHMP_ERR_PROTO;
             goto done;
-        ready = resp.len > 8 ? resp.data[8] : 0;
-        chmp_vlog(c, "status byte[8]=%u", (unsigned)ready);
-        if (ready == 0x03)
+        }
+        if (step == CHMP_STEP_READY)
             break;
         if (time(NULL) > deadline) {
             chmp_set_error(c, "timed out waiting for scan data");
@@ -153,6 +168,7 @@ chmp_status chmp_scan_jpeg(chmp_client *c,
     st = chmp_exchange(c, cmd, n, &resp, "GetDimensions");
     if (st != CHMP_OK)
         goto done;
+    chmp_log_dimensions(c, resp.data, resp.len, region->height);
 
     (void)estimate_jpeg_size(region, gray);
 
@@ -165,6 +181,21 @@ chmp_status chmp_scan_jpeg(chmp_client *c,
         st = chmp_exchange(c, cmd, n, &resp, "ReadImage");
         if (st != CHMP_OK)
             goto done;
+
+        {
+            char err[512];
+            chmp_step step = chmp_read_image_step(resp.data, resp.len, err, sizeof err);
+            if (step == CHMP_STEP_ABORT) {
+                chmp_set_error(c, "%s", err);
+                st = CHMP_ERR_PROTO;
+                goto done;
+            }
+            if (step == CHMP_STEP_CONTINUE) {
+                chmp_vlog(c, "ReadImage busy");
+                usleep(50000);
+                continue;
+            }
+        }
 
         if (resp.len >= 16 && resp.data[8] == 0x01 && !find_jpeg_soi(resp.data, resp.len) &&
             resp.len < 512 && image.len > 0) {
@@ -207,7 +238,8 @@ chmp_status chmp_scan_jpeg(chmp_client *c,
     cmd = chmp_cmd_finish(&n);
     chmp_exchange(c, cmd, n, &resp, "Finish");
     cmd = chmp_cmd_abort_session(&n);
-    chmp_exchange(c, cmd, n, &resp, "AbortSession");
+    if (chmp_exchange(c, cmd, n, &resp, "AbortSession") == CHMP_OK)
+        chmp_log_abort(c, resp.data, resp.len);
     cmd = chmp_xml_end_job(&n);
     chmp_exchange(c, cmd, n, &resp, "EndJob");
 

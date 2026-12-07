@@ -38,7 +38,7 @@ endif
 LIBCHMP_SRCS := libchmp/src/chmp_http.c libchmp/src/chmp_proto.c libchmp/src/chmp_scan.c libchmp/src/chmp_snmp.c
 LIBCHMP_OBJS := $(patsubst libchmp/src/%.c,$(BUILD)/%.o,$(LIBCHMP_SRCS))
 
-.PHONY: all lib cli sane escl clean install-cli
+.PHONY: all lib cli sane escl test clean install-cli
 
 all: lib cli sane escl
 
@@ -49,6 +49,9 @@ cli: $(BUILD)/e470-scan
 sane: $(BUILD)/libsane-chmp.$(SHLIB_EXT) sane/chmp.conf sane/dll.conf
 
 escl: $(BUILD)/e470-escl
+
+test: $(BUILD)/chmp-reply-test
+	$(BUILD)/chmp-reply-test
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -87,6 +90,9 @@ sane/chmp.conf: sane/chmp.conf.in
 
 sane/dll.conf:
 	echo chmp > $@
+
+$(BUILD)/chmp-reply-test: test/chmp_reply_test.c $(BUILD)/libchmp.a | $(BUILD)
+	$(CC) $(CFLAGS) $(CURL_CFLAGS) -o $@ $< $(BUILD)/libchmp.a $(CURL_LIBS)
 
 $(BUILD)/e470-escl: escl/main.c escl/escl_http.c escl/escl_http.h $(BUILD)/libchmp.a | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ escl/main.c escl/escl_http.c \
