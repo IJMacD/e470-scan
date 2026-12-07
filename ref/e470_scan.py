@@ -501,14 +501,23 @@ def build_preview_params() -> bytes:
     return WINDOWS_PREVIEW_SCANPARAM3_75
 
 
-def default_output_path(out_arg: str | None) -> Path:
+def default_output_path(out_arg: str | None, name: str | None = None) -> Path:
+    """Use a .jpg/--jpeg --out path unchanged. Otherwise write prefix_stamp.jpg.
+
+    --name replaces the default prefix ("scan") of that generated file.
+    """
+    prefix = name or "scan"
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"scan_{stamp}.jpg"
+    filename = f"{prefix}_{stamp}.jpg"
     if not out_arg:
         return Path(filename)
     path = Path(out_arg).expanduser()
     if path.suffix.lower() in {".jpg", ".jpeg"}:
-        return path.with_name(f"{path.stem}_{stamp}{path.suffix}")
+        if name:
+            raise ValueError(
+                "--name applies to a generated filename; --out already names a JPEG"
+            )
+        return path
     return path / filename
 
 
@@ -990,7 +999,12 @@ def main() -> int:
     parser.add_argument(
         "--out",
         default=None,
-        help="output JPEG path or directory (filename always includes date/time)",
+        help="JPEG file as given, or a directory for a dated file",
+    )
+    parser.add_argument(
+        "--name",
+        default=None,
+        help="prefix of a dated file when --out is omitted or is a directory (default: scan)",
     )
     parser.add_argument("--dpi", type=int, default=300, choices=(75, 150, 300, 600))
     parser.add_argument("--gray", action="store_true", help="grayscale instead of color")
@@ -1035,7 +1049,14 @@ def main() -> int:
     args = parser.parse_args()
     VERBOSE = args.verbose
 
-    out = default_output_path(args.out)
+    if args.name and ("/" in args.name or "\\" in args.name):
+        print("ERROR: --name must be a filename prefix", file=sys.stderr)
+        return 2
+    try:
+        out = default_output_path(args.out, args.name)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     try:
         if args.preview_crop:
             if args.mm or args.px or args.x is not None or args.y is not None or args.x_px or args.y_px:

@@ -11,7 +11,8 @@ static void usage(const char *argv0)
     fprintf(stderr,
             "Usage: %s [options]\n"
             "  --host HOST       scanner IP (required)\n"
-            "  --out PATH        output JPEG path or directory\n"
+            "  --out PATH        JPEG file as given, or a directory for a dated file\n"
+            "  --name PREFIX     prefix of a dated file (default scan)\n"
             "  --dpi 75|150|300|600  (default 300)\n"
             "  --gray            grayscale\n"
             "  --paper a4|auto   preset (default a4)\n"
@@ -42,36 +43,55 @@ static int parse_wxh(const char *s, double *w, double *h)
     return 0;
 }
 
-static void default_out_path(const char *out_arg, char *buf, size_t buflen)
+static int is_jpeg_file(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    const char *dot = strrchr(path, '.');
+
+    if (!dot || (slash && dot < slash))
+        return 0;
+    return strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0;
+}
+
+/* A .jpg/--jpeg --out path is used unchanged. Otherwise a dated file is
+ * generated, in the working directory or under --out when that is a directory.
+ * --name replaces the "scan" prefix of that generated name. */
+static int build_out_path(const char *out_arg, const char *name,
+                          char *buf, size_t buflen)
 {
     time_t now = time(NULL);
     struct tm tm;
     char stamp[32];
+    const char *prefix = (name && name[0]) ? name : "scan";
+
     localtime_r(&now, &tm);
     strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tm);
 
-    if (!out_arg || !out_arg[0]) {
-        snprintf(buf, buflen, "scan_%s.jpg", stamp);
-        return;
-    }
-    {
-        size_t n = strlen(out_arg);
-        const char *dot = strrchr(out_arg, '.');
-        if (dot && (strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0)) {
-            size_t stem = (size_t)(dot - out_arg);
-            snprintf(buf, buflen, "%.*s_%s%s", (int)stem, out_arg, stamp, dot);
-        } else if (n > 0 && out_arg[n - 1] == '/') {
-            snprintf(buf, buflen, "%sscan_%s.jpg", out_arg, stamp);
-        } else {
-            snprintf(buf, buflen, "%s/scan_%s.jpg", out_arg, stamp);
+    if (out_arg && out_arg[0] && is_jpeg_file(out_arg)) {
+        if (name && name[0]) {
+            fprintf(stderr, "--name applies to a generated filename; "
+                            "--out already names a JPEG\n");
+            return -1;
         }
+        snprintf(buf, buflen, "%s", out_arg);
+        return 0;
     }
+    if (!out_arg || !out_arg[0]) {
+        snprintf(buf, buflen, "%s_%s.jpg", prefix, stamp);
+        return 0;
+    }
+    if (out_arg[strlen(out_arg) - 1] == '/')
+        snprintf(buf, buflen, "%s%s_%s.jpg", out_arg, prefix, stamp);
+    else
+        snprintf(buf, buflen, "%s/%s_%s.jpg", out_arg, prefix, stamp);
+    return 0;
 }
 
 int main(int argc, char **argv)
 {
     const char *host = NULL;
     const char *out_arg = NULL;
+    const char *name = NULL;
     const char *paper = "a4";
     const char *mm = NULL;
     const char *px = NULL;
@@ -104,6 +124,8 @@ int main(int argc, char **argv)
             host = argv[++i];
         } else if (!strcmp(argv[i], "--out") && i + 1 < argc) {
             out_arg = argv[++i];
+        } else if (!strcmp(argv[i], "--name") && i + 1 < argc) {
+            name = argv[++i];
         } else if (!strcmp(argv[i], "--dpi") && i + 1 < argc) {
             dpi = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--paper") && i + 1 < argc) {
@@ -136,6 +158,10 @@ int main(int argc, char **argv)
     if (!host || !host[0]) {
         fprintf(stderr, "ERROR: --host is required\n");
         usage(argv[0]);
+        return 2;
+    }
+    if (name && (!name[0] || strchr(name, '/') || strchr(name, '\\'))) {
+        fprintf(stderr, "--name must be a filename prefix\n");
         return 2;
     }
 
@@ -189,7 +215,8 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    default_out_path(out_arg, outpath, sizeof(outpath));
+    if (build_out_path(out_arg, name, outpath, sizeof(outpath)) != 0)
+        return 2;
 
     printf("Connecting to %s…\n", host);
     printf("Scanning %dx%d @ %d DPI%s…\n", region.width, region.height, dpi,
