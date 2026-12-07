@@ -2,8 +2,25 @@
 
 Network scanning for Canon PIXMA E470 (and similar **CHMP-over-HTTP** models)
 that do not speak BJNP. CHMP is Canon’s HTTP command protocol
-(`/canon/ij/command2/port3`); other recent PIXMA / G-series units that dropped
-BJNP likely use it too. This tree was developed against an E470.
+(`/canon/ij/command2/port3`). This tree was developed against an E470.
+
+## Models
+
+Scanners that dropped BJNP and answer on `/canon/ij/command2/port3` are the
+ones this driver can talk to. Only the E470 has been scanned with this tree.
+The other names come from CHMP clients written for the G3010:
+
+| Model | Basis |
+|-------|--------|
+| PIXMA E470 | Developed and scanned here |
+| PIXMA G3010 | Working scans in [pixma-rs](https://github.com/pdrgds/pixma-rs) and [canon-g3010-chmp-scanner](https://github.com/wailun42/canon-g3010-chmp-scanner) |
+| PIXMA G2010, G2020, G3020, G4010 | Same CHMP family, reported as likely by [pixma-rs](https://github.com/pdrgds/pixma-rs) |
+| PIXMA G1010 and other G-series | Called out as likely by [canon-g3010-chmp-scanner](https://github.com/wailun42/canon-g3010-chmp-scanner) |
+
+Those G3010 clients send `X-CHMP-Version: 1.4.0` and a slightly different
+StartSession and ReadImage framing. This tree keeps the E470 request bytes
+(`X-CHMP-Version: 1.0`). A `0x1515` reply means that unit rejected this
+version or framing.
 
 ## Layout
 
